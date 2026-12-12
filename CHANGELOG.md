@@ -1,3 +1,18 @@
+## 0.2.0 (Unreleased)
+
+FEATURES:
+
+- resource/op_environment: manage 1Password Environments (beta); import by ID or name
+- resource/op_environment_secret: manage Environment secrets with `value` (in state) or write-only `value_wo` + `value_wo_version` (Terraform 1.11+); in-place rename; import as `<environment_id>/<name>`
+- data-source/op_environment, op_environments: look up one Environment by ID or name, or list all
+- data-source/op_environment_secrets: list an Environment's secrets, with optional `reveal`
+- ephemeral/op_environment_secret: read one Environment secret without persisting it
+- deps: onepassword-sdk-go v0.5.0
+
+DEPRECATIONS:
+
+- data-source/op_environment_variables: deprecated in favour of op_environment_secrets; now backed by `ListSecrets` because the SDK deprecated `GetVariables`
+
 ## 0.1.1 (November 19, 2026)
 
 BUG FIXES:

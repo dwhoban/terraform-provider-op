@@ -143,6 +143,8 @@ func (p *onepasswordProvider) Resources(_ context.Context) []func() resource.Res
 	out := []func() resource.Resource{
 		NewVaultResource,
 		NewItemResource,
+		NewEnvironmentResource,
+		NewEnvironmentSecretResource,
 	}
 	for _, s := range categoryItemSpecs {
 		out = append(out, func(s categorySpec) func() resource.Resource {
@@ -160,6 +162,9 @@ func (p *onepasswordProvider) DataSources(_ context.Context) []func() datasource
 		NewItemsDataSource,
 		NewGroupDataSource,
 		NewEnvironmentVariablesDataSource,
+		NewEnvironmentDataSource,
+		NewEnvironmentsDataSource,
+		NewEnvironmentSecretsDataSource,
 	}
 }
 
@@ -172,6 +177,7 @@ func (p *onepasswordProvider) Actions(_ context.Context) []func() action.Action 
 func (p *onepasswordProvider) EphemeralResources(_ context.Context) []func() ephemeral.EphemeralResource {
 	return []func() ephemeral.EphemeralResource{
 		NewSecretRefEphemeralResource,
+		NewEnvironmentSecretEphemeralResource,
 	}
 }
 

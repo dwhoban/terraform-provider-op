@@ -4,11 +4,14 @@ page_title: "op_environment_variables Data Source - op"
 subcategory: ""
 description: |-
   Reads the environment variables of a 1Password Environment (beta). Variable values are sensitive.
+  ~> Deprecated: use the op_environment_secrets data source instead.
 ---
 
 # op_environment_variables (Data Source)
 
 Reads the environment variables of a 1Password Environment (beta). Variable values are sensitive.
+
+~> **Deprecated:** use the `op_environment_secrets` data source instead.
 
 
 

@@ -1,6 +1,6 @@
 # onepassword-sdk-go Coverage Matrix
 
-How this provider maps the onepassword-sdk-go (v0.4.1) surface. Every API is
+How this provider maps the onepassword-sdk-go (v0.5.0) surface. Every API is
 implemented, N/A (does not fit Terraform semantics), or deferred with a reason.
 
 | SDK API | Provider surface | Status |
@@ -16,7 +16,13 @@ implemented, N/A (does not fit Terraform semantics), or deferred with a reason.
 | Vaults.Create/Get/List/Update/Delete | resource op_vault, data sources op_vault / op_vaults | implemented |
 | Vaults.Grant/Revoke/UpdateGroupPermissions | — | deferred: vault group permission resource planned |
 | Groups.Get | data source op_group | implemented |
-| Environments.GetVariables | data source op_environment_variables | implemented (SDK beta) |
+| Environments.Create/Get/Edit/Delete | resource op_environment | implemented (SDK beta) |
+| Environments.Get | data source op_environment | implemented (SDK beta) |
+| Environments.List | data source op_environments | implemented (SDK beta) |
+| Environments.CreateSecret/GetSecret/EditSecret/DeleteSecret | resource op_environment_secret (`value` or write-only `value_wo`) | implemented (SDK beta) |
+| Environments.GetSecret | ephemeral op_environment_secret | implemented (SDK beta) |
+| Environments.ListSecrets | data sources op_environment_secrets, op_environment_variables | implemented (SDK beta) |
+| Environments.GetVariables | — | deprecated in SDK; op_environment_variables (deprecated) now uses ListSecrets |
 | Item field details (Address/SSHKey/OTP) | fields.address (input), fields.ssh_key (computed) | implemented; OTP code is derivable via op_secret_ref |
 
 Per-category resources (`op_item_login`, `op_item_ssh_key`, …; one per

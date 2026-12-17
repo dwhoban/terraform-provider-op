@@ -58,7 +58,9 @@ func (d *environmentVariablesDataSource) Configure(_ context.Context, req dataso
 
 func (d *environmentVariablesDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Reads the environment variables of a 1Password Environment (beta). Variable values are sensitive.",
+		MarkdownDescription: "Reads the environment variables of a 1Password Environment (beta). Variable values are sensitive.\n\n" +
+			"~> **Deprecated:** use the `op_environment_secrets` data source instead.",
+		DeprecationMessage: "Use the op_environment_secrets data source instead. op_environment_variables will be removed in a future major version.",
 		Attributes: map[string]schema.Attribute{
 			"environment_id": schema.StringAttribute{
 				Required:            true,
@@ -86,7 +88,8 @@ func (d *environmentVariablesDataSource) Read(ctx context.Context, req datasourc
 		return
 	}
 
-	result, err := d.client.Environments().GetVariables(ctx, data.EnvironmentID.ValueString())
+	// GetVariables is deprecated in the SDK; ListSecrets returns the same data.
+	secrets, err := d.client.Environments().ListSecrets(ctx, data.EnvironmentID.ValueString(), true)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading Environment variables",
@@ -96,12 +99,12 @@ func (d *environmentVariablesDataSource) Read(ctx context.Context, req datasourc
 	}
 
 	objType := types.ObjectType{AttrTypes: environmentVariableAttrs}
-	objects := make([]attr.Value, 0, len(result.Variables))
-	for _, v := range result.Variables {
+	objects := make([]attr.Value, 0, len(secrets))
+	for _, v := range secrets {
 		obj, diags := types.ObjectValue(objType.AttrTypes, map[string]attr.Value{
 			"name":   types.StringValue(v.Name),
 			"value":  types.StringValue(v.Value),
-			"masked": types.BoolValue(v.Masked),
+			"masked": types.BoolValue(v.Concealed),
 		})
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {

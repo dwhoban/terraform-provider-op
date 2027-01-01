@@ -11,3 +11,19 @@ resource "op_item" "db" {
 
   delete_mode = "archive" # archive instead of permanent delete on destroy
 }
+
+resource "op_item" "generated_login" {
+  vault_id = op_vault.infra.id
+  title    = "Generated login"
+  category = "Login"
+
+  fields = [
+    { id = "username", title = "username", type = "Text", value = "app" },
+    { id = "password", title = "password", type = "Concealed" },
+  ]
+
+  generate_password = {
+    mode   = "random"
+    length = 32
+  }
+}

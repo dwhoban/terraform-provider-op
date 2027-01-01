@@ -1,7 +1,8 @@
-## 0.2.0 (Unreleased)
+## 0.2.0 (January 1, 2027)
 
 FEATURES:
 
+- resource/op_item, op_item_*: generate passwords inline with `generate_password` (random, PIN, or memorable recipes) on the 8 password-bearing categories; generated values are never stored in Terraform state or read back, and changing the block or `rotation` regenerates in place
 - resource/op_environment: manage 1Password Environments (beta); import by ID or name
 - resource/op_environment_secret: manage Environment secrets with `value` (in state) or write-only `value_wo` + `value_wo_version` (Terraform 1.11+); in-place rename; import as `<environment_id>/<name>`
 - data-source/op_environment, op_environments: look up one Environment by ID or name, or list all

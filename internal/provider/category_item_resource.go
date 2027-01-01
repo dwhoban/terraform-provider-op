@@ -65,13 +65,18 @@ func (r *categoryItemResource) Configure(_ context.Context, req resource.Configu
 }
 
 func (r *categoryItemResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	if !r.spec.GenerateSSHKey {
-		return
+	if r.spec.GenerateSSHKey {
+		resourcevalidator.Conflicting(
+			path.MatchRoot("generate_ssh_key"),
+			path.MatchRoot("private_key"),
+		).ValidateResource(ctx, req, resp)
 	}
-	resourcevalidator.Conflicting(
-		path.MatchRoot("generate_ssh_key"),
-		path.MatchRoot("private_key"),
-	).ValidateResource(ctx, req, resp)
+	if pf, ok := r.spec.passwordField(); ok {
+		resourcevalidator.Conflicting(
+			path.MatchRoot("generate_password"),
+			path.MatchRoot(pf.Attr),
+		).ValidateResource(ctx, req, resp)
+	}
 }
 
 func (r *categoryItemResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -155,6 +160,9 @@ func categoryItemSchema(spec categorySpec) schema.Schema {
 		if hint, ok := menuValueHint(spec.TypeName, f.FieldID); ok {
 			description = fmt.Sprintf("%s Menu field; common values: %s.", strings.TrimSuffix(description, "."), hint)
 		}
+		if pf, ok := spec.passwordField(); ok && f.Attr == pf.Attr {
+			description += " When `generate_password` targets this field, the generated value is never stored in Terraform state or read back from 1Password."
+		}
 		// private_key is Optional+Computed: with generate_ssh_key the value
 		// comes from the provider, so it must survive unrelated updates.
 		computed := f.Type == onepassword.ItemFieldTypeSSHKey
@@ -203,6 +211,10 @@ func categoryItemSchema(spec categorySpec) schema.Schema {
 			Validators:          []validator.String{stringvalidator.OneOf("ed25519", "rsa2048", "rsa3072", "rsa4096")},
 			PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 		}
+	}
+
+	if _, ok := spec.passwordField(); ok {
+		attributes["generate_password"] = generatePasswordResourceSchema(false)
 	}
 
 	return schema.Schema{
@@ -441,6 +453,19 @@ func findServerFieldForSpec(spec categorySpec, fields []onepassword.ItemField, w
 	return nil
 }
 
+func findServerFieldIndexForSpec(spec categorySpec, fields []onepassword.ItemField, want categoryFieldSpec) int {
+	server := findServerFieldForSpec(spec, fields, want)
+	if server == nil {
+		return -1
+	}
+	for i := range fields {
+		if &fields[i] == server {
+			return i
+		}
+	}
+	return -1
+}
+
 // customSectionsFromSDK strips template default sections (by ID or title)
 // from the server's section list.
 func customSectionsFromSDK(spec categorySpec, sections []onepassword.ItemSection) []onepassword.ItemSection {
@@ -495,7 +520,13 @@ func setCategoryStateFromItem(ctx context.Context, spec categorySpec, attrs map[
 		attrs["tags"] = tfsdk.ListNull(tfsdk.StringType)
 	}
 
+	passwordField, hasPasswordField := spec.passwordField()
+	hideGeneratedPassword := hasPasswordField && generatePasswordConfigured(attrs["generate_password"])
 	for _, f := range spec.Fields {
+		if hideGeneratedPassword && f.Attr == passwordField.Attr {
+			attrs[f.Attr] = tfsdk.StringNull()
+			continue
+		}
 		server := findServerFieldForSpec(spec, item.Fields, f)
 		if server == nil {
 			if f.Address {
@@ -602,6 +633,20 @@ func (r *categoryItemResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
+	planGen, planActive := generatePasswordFromValue(attrs["generate_password"])
+	passwordField, hasPasswordField := r.spec.passwordField()
+	if planActive && !hasPasswordField {
+		resp.Diagnostics.AddError("Invalid generated password target", "This resource does not support generate_password.")
+		return
+	}
+	if planActive && attrStringConfigured(attrs[passwordField.Attr]) {
+		resp.Diagnostics.AddError(
+			"Invalid generated password target",
+			fmt.Sprintf("field %q has a value; remove it or remove generate_password.", passwordField.Attr),
+		)
+		return
+	}
+
 	params := onepassword.ItemCreateParams{
 		Category: r.spec.Category,
 		VaultID:  common.VaultID.ValueString(),
@@ -629,6 +674,15 @@ func (r *categoryItemResource) Create(ctx context.Context, req resource.CreateRe
 		})
 	}
 
+	if planActive {
+		pw, err := generatePasswordValue(ctx, planGen)
+		if err != nil {
+			resp.Diagnostics.AddError("Error generating password", err.Error())
+			return
+		}
+		params.Fields = upsertSDKField(params.Fields, passwordFieldFromSpec(passwordField, pw))
+	}
+
 	params.Sections = categorySectionsToSend(r.spec, sdkSectionsFromModel(common.Sections), params.Fields)
 	params.Websites = sdkWebsitesFromModel(common.Websites)
 
@@ -645,6 +699,12 @@ func (r *categoryItemResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if planActive {
+		resp.Diagnostics.Append(writeGeneratedPasswordMarker(ctx, resp.Private, passwordField.FieldID)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
 	out, diags := tfsdk.ObjectValue(r.attrTypes(), attrs)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, out)...)
@@ -657,6 +717,9 @@ func (r *categoryItemResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 	attrs := obj.Attributes()
+	_, markerFound := readGeneratedPasswordMarker(ctx, req.Private)
+	passwordField, hasPasswordField := r.spec.passwordField()
+	explicitPassword := hasPasswordField && attrStringConfigured(attrs[passwordField.Attr])
 
 	item, err := r.client.Items().Get(ctx, attrString(attrs, "vault_id"), attrString(attrs, "id"))
 	if isNotFound(err) {
@@ -674,6 +737,9 @@ func (r *categoryItemResource) Read(ctx context.Context, req resource.ReadReques
 	resp.Diagnostics.Append(setCategoryStateFromItem(ctx, r.spec, attrs, item)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if hasPasswordField && markerFound && !explicitPassword && !generatePasswordConfigured(attrs["generate_password"]) {
+		attrs[passwordField.Attr] = tfsdk.StringNull()
 	}
 	out, diags := tfsdk.ObjectValue(r.attrTypes(), attrs)
 	resp.Diagnostics.Append(diags...)
@@ -696,6 +762,19 @@ func (r *categoryItemResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
+	_, planActive := generatePasswordFromValue(planAttrs["generate_password"])
+	_, markerFound := readGeneratedPasswordMarker(ctx, req.Private)
+	passwordField, hasPasswordField := r.spec.passwordField()
+	_, stateActive := generatePasswordFromValue(stateAttrs["generate_password"])
+	explicitPassword := hasPasswordField && attrStringConfigured(planAttrs[passwordField.Attr])
+	if planActive && explicitPassword {
+		resp.Diagnostics.AddError(
+			"Invalid generated password target",
+			fmt.Sprintf("field %q has a value; remove it or remove generate_password.", passwordField.Attr),
+		)
+		return
+	}
+
 	item := onepassword.Item{
 		ID:       attrString(stateAttrs, "id"),
 		VaultID:  common.VaultID.ValueString(),
@@ -708,13 +787,23 @@ func (r *categoryItemResource) Update(ctx context.Context, req resource.UpdateRe
 	item.Tags = common.Tags
 	item.Fields = typedFieldsFromAttrs(ctx, r.spec, planAttrs)
 	item.Fields = append(item.Fields, sdkFieldsFromModel(ctx, common.CustomFields)...)
-	item.Sections = categorySectionsToSend(r.spec, sdkSectionsFromModel(common.Sections), item.Fields)
 
 	current, err := r.client.Items().Get(ctx, attrString(stateAttrs, "vault_id"), attrString(stateAttrs, "id"))
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading Item before update", err.Error())
 		return
 	}
+	if hasPasswordField {
+		generatedField, err := categoryGeneratedPasswordField(ctx, r.spec, planAttrs, stateAttrs, current.Fields, markerFound)
+		if err != nil {
+			resp.Diagnostics.AddError("Error generating password", err.Error())
+			return
+		}
+		if generatedField != nil {
+			item.Fields = upsertSDKField(item.Fields, *generatedField)
+		}
+	}
+	item.Sections = categorySectionsToSend(r.spec, sdkSectionsFromModel(common.Sections), item.Fields)
 	idsByTitle := map[string]string{}
 	for _, cf := range current.Fields {
 		if cf.ID != "" {
@@ -747,6 +836,22 @@ func (r *categoryItemResource) Update(ctx context.Context, req resource.UpdateRe
 	resp.Diagnostics.Append(setCategoryStateFromItem(ctx, r.spec, planAttrs, updated)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if hasPasswordField && !explicitPassword && (planActive || stateActive || markerFound) {
+		planAttrs[passwordField.Attr] = tfsdk.StringNull()
+	}
+	if hasPasswordField {
+		switch {
+		case planActive:
+			resp.Diagnostics.Append(writeGeneratedPasswordMarker(ctx, resp.Private, passwordField.FieldID)...)
+		case explicitPassword:
+			resp.Diagnostics.Append(clearGeneratedPasswordMarker(ctx, resp.Private)...)
+		case stateActive || markerFound:
+			resp.Diagnostics.Append(writeGeneratedPasswordMarker(ctx, resp.Private, passwordField.FieldID)...)
+		}
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 	out, diags := tfsdk.ObjectValue(r.attrTypes(), planAttrs)
 	resp.Diagnostics.Append(diags...)

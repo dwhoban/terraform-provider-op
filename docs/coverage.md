@@ -8,7 +8,7 @@ implemented, N/A (does not fit Terraform semantics), or deferred with a reason.
 | Secrets.Resolve | ephemeral op_secret_ref | implemented |
 | Secrets.ResolveAll | — | N/A: map-of-references semantics; use one ephemeral per reference |
 | Secrets.ValidateSecretReference | op_secret_ref reference validator (regex) | approximated |
-| Secrets.GeneratePassword (Pin/Random/Memorable) | action op_generate_password | implemented |
+| Secrets.GeneratePassword (Pin/Random/Memorable) | resource op_item / op_item_* `generate_password`; action op_generate_password | implemented |
 | Items.Create | resource op_item, per-category resources op_item_* | implemented |
 | Items.Get | resource + data source op_item, per-category resources op_item_* | implemented |
 | Items.Put | resource op_item, per-category resources op_item_* | implemented |

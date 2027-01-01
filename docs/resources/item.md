@@ -25,6 +25,7 @@ Manages a 1Password item.
 
 - `delete_mode` (String) Destroy behavior: `delete` (default) permanently deletes the item, `archive` archives it instead.
 - `fields` (Attributes List) Item fields. (see [below for nested schema](#nestedatt--fields))
+- `generate_password` (Attributes) Generate a password with this recipe and write it into the target field. The generated value is never stored in Terraform state or read back from 1Password. Changing this block, including `rotation`, regenerates the password in place. (see [below for nested schema](#nestedatt--generate_password))
 - `generate_ssh_key` (String) Generate a new private key of this type (ed25519, rsa2048, rsa3072, rsa4096) and store it in the item's private key field; 1Password derives the public key, fingerprint, and key type. Only for SshKey items. Changing this replaces the item.
 - `notes` (String) Item notes.
 - `sections` (Attributes List) Item sections. (see [below for nested schema](#nestedatt--sections))
@@ -79,6 +80,24 @@ Read-Only:
 - `key_type` (String) Key type, e.g. `Ed25519` or `RSA, 4096-bit`.
 - `public_key` (String) Public key.
 
+
+
+<a id="nestedatt--generate_password"></a>
+### Nested Schema for `generate_password`
+
+Required:
+
+- `mode` (String) Recipe: `random`, `pin`, or `memorable`.
+
+Optional:
+
+- `capitalize` (Boolean) Memorable recipe: capitalize words (default true).
+- `field` (String) Target field in `fields`, matched by exact `id` first and then exact `title`. Defaults to `password`.
+- `include_digits` (Boolean) Random recipe: include digits (default true).
+- `include_symbols` (Boolean) Random recipe: include symbols (default true).
+- `length` (Number) Length for `random` (default 32) and `pin` (default 6) recipes, between 1 and 64.
+- `rotation` (Number) Increment to generate a new password without changing the recipe. Any change to this block regenerates the password in place.
+- `word_count` (Number) Memorable recipe: word count (default 4).
 
 
 <a id="nestedatt--sections"></a>

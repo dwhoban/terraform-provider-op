@@ -10,3 +10,15 @@ resource "op_item_login" "login" {
 
   websites = [{ url = "example.com", label = "website", autofill_behavior = "AnywhereOnWebsite" }]
 }
+
+# Generate the password in place; the value is never stored in Terraform state.
+resource "op_item_login" "generated" {
+  vault_id = op_vault.example.id
+  title    = "Generated login example"
+  username = "wendy_appleseed"
+
+  generate_password = {
+    mode   = "random"
+    length = 32
+  }
+}

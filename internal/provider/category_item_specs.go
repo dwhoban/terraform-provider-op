@@ -45,6 +45,20 @@ type categorySpec struct {
 	DefaultSections []itemSectionSpec   // template sections; engine sends those referenced by written fields
 	Websites        bool                // include `websites` attribute: Login, Password, ApiCredentials
 	GenerateSSHKey  bool                // include `generate_ssh_key`: SshKey
+	PasswordField   string              // primary password attr for `generate_password`; "" = unsupported
+}
+
+// passwordField returns the typed field targeted by generate_password, if any.
+func (s categorySpec) passwordField() (categoryFieldSpec, bool) {
+	if s.PasswordField == "" {
+		return categoryFieldSpec{}, false
+	}
+	for _, f := range s.Fields {
+		if f.Attr == s.PasswordField {
+			return f, true
+		}
+	}
+	return categoryFieldSpec{}, false
 }
 
 // Category item specs mirror the default field set 1Password itself creates
@@ -61,7 +75,8 @@ var categoryItemSpecs = []categorySpec{
 			{Attr: "username", FieldID: "username", Title: "username", Type: onepassword.ItemFieldTypeText},
 			{Attr: "password", FieldID: "password", Title: "password", Type: onepassword.ItemFieldTypeConcealed, Sensitive: true},
 		},
-		Websites: true,
+		Websites:      true,
+		PasswordField: "password",
 	},
 	{
 		TypeName:    "item_credit_card",
@@ -133,9 +148,10 @@ var categoryItemSpecs = []categorySpec{
 		},
 	},
 	{
-		TypeName:    "item_password",
-		Category:    onepassword.ItemCategoryPassword,
-		Description: "Manages a 1Password Password item.",
+		TypeName:      "item_password",
+		Category:      onepassword.ItemCategoryPassword,
+		Description:   "Manages a 1Password Password item.",
+		PasswordField: "password",
 		Fields: []categoryFieldSpec{
 			{Attr: "password", FieldID: "password", Title: "password", Type: onepassword.ItemFieldTypeConcealed, Sensitive: true},
 		},
@@ -187,9 +203,10 @@ var categoryItemSpecs = []categorySpec{
 		},
 	},
 	{
-		TypeName:    "item_database",
-		Category:    onepassword.ItemCategoryDatabase,
-		Description: "Manages a 1Password Database item.",
+		TypeName:      "item_database",
+		PasswordField: "password",
+		Category:      onepassword.ItemCategoryDatabase,
+		Description:   "Manages a 1Password Database item.",
 		Fields: []categoryFieldSpec{
 			{Attr: "type", FieldID: "database_type", Title: "type", Type: onepassword.ItemFieldTypeMenu},
 			{Attr: "hostname", FieldID: "hostname", Title: "server", Type: onepassword.ItemFieldTypeText},
@@ -296,9 +313,10 @@ var categoryItemSpecs = []categorySpec{
 		},
 	},
 	{
-		TypeName:    "item_router",
-		Category:    onepassword.ItemCategoryRouter,
-		Description: "Manages a 1Password Router item.",
+		TypeName:      "item_router",
+		PasswordField: "base_station_password",
+		Category:      onepassword.ItemCategoryRouter,
+		Description:   "Manages a 1Password Router item.",
 		Fields: []categoryFieldSpec{
 			{Attr: "base_station_name", FieldID: "name", Title: "base station name", Type: onepassword.ItemFieldTypeText},
 			{Attr: "base_station_password", FieldID: "password", Title: "base station password", Type: onepassword.ItemFieldTypeConcealed, Sensitive: true},
@@ -311,9 +329,10 @@ var categoryItemSpecs = []categorySpec{
 		},
 	},
 	{
-		TypeName:    "item_server",
-		Category:    onepassword.ItemCategoryServer,
-		Description: "Manages a 1Password Server item.",
+		TypeName:      "item_server",
+		PasswordField: "password",
+		Category:      onepassword.ItemCategoryServer,
+		Description:   "Manages a 1Password Server item.",
 		DefaultSections: []itemSectionSpec{
 			{ID: "admin_console", Title: "Admin Console"},
 			{ID: "hosting_provider_details", Title: "Hosting Provider"},
@@ -332,9 +351,10 @@ var categoryItemSpecs = []categorySpec{
 		},
 	},
 	{
-		TypeName:    "item_email",
-		Category:    onepassword.ItemCategoryEmail,
-		Description: "Manages a 1Password Email item.",
+		TypeName:      "item_email",
+		PasswordField: "password",
+		Category:      onepassword.ItemCategoryEmail,
+		Description:   "Manages a 1Password Email item.",
 		// The template's section IDs contain spaces and capitals ("Contact
 		// Information", "SMTP"); they are copied verbatim.
 		DefaultSections: []itemSectionSpec{
@@ -365,9 +385,10 @@ var categoryItemSpecs = []categorySpec{
 		},
 	},
 	{
-		TypeName:    "item_api_credentials",
-		Category:    onepassword.ItemCategoryAPICredentials,
-		Description: "Manages a 1Password ApiCredentials item.",
+		TypeName:      "item_api_credentials",
+		Category:      onepassword.ItemCategoryAPICredentials,
+		Description:   "Manages a 1Password ApiCredentials item.",
+		PasswordField: "credential",
 		Fields: []categoryFieldSpec{
 			{Attr: "username", FieldID: "username", Title: "username", Type: onepassword.ItemFieldTypeText},
 			{Attr: "credential", FieldID: "credential", Title: "credential", Type: onepassword.ItemFieldTypeConcealed, Sensitive: true},
@@ -412,9 +433,10 @@ var categoryItemSpecs = []categorySpec{
 		GenerateSSHKey: true,
 	},
 	{
-		TypeName:    "item_crypto_wallet",
-		Category:    onepassword.ItemCategoryCryptoWallet,
-		Description: "Manages a 1Password CryptoWallet item.",
+		TypeName:      "item_crypto_wallet",
+		PasswordField: "password",
+		Category:      onepassword.ItemCategoryCryptoWallet,
+		Description:   "Manages a 1Password CryptoWallet item.",
 		DefaultSections: []itemSectionSpec{
 			{ID: "wallet", Title: "Wallet"},
 		},

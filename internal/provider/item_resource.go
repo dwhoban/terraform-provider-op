@@ -24,9 +24,10 @@ import (
 )
 
 var (
-	_ resource.Resource                = &itemResource{}
-	_ resource.ResourceWithConfigure   = &itemResource{}
-	_ resource.ResourceWithImportState = &itemResource{}
+	_ resource.Resource                   = &itemResource{}
+	_ resource.ResourceWithConfigure      = &itemResource{}
+	_ resource.ResourceWithImportState    = &itemResource{}
+	_ resource.ResourceWithValidateConfig = &itemResource{}
 )
 
 func NewItemResource() resource.Resource {
@@ -67,22 +68,51 @@ type itemWebsiteModel struct {
 }
 
 type itemResourceModel struct {
-	ID             tfsdk.String       `tfsdk:"id"`
-	VaultID        tfsdk.String       `tfsdk:"vault_id"`
-	Title          tfsdk.String       `tfsdk:"title"`
-	Category       tfsdk.String       `tfsdk:"category"`
-	Notes          tfsdk.String       `tfsdk:"notes"`
-	Tags           tfsdk.List         `tfsdk:"tags"`
-	Fields         tfsdk.List         `tfsdk:"fields"`
-	Sections       tfsdk.List         `tfsdk:"sections"`
-	Version        tfsdk.Int64        `tfsdk:"version"`
-	DeleteMode     tfsdk.String       `tfsdk:"delete_mode"`
-	GenerateSSHKey tfsdk.String       `tfsdk:"generate_ssh_key"`
-	Websites       []itemWebsiteModel `tfsdk:"websites"`
+	ID               tfsdk.String       `tfsdk:"id"`
+	VaultID          tfsdk.String       `tfsdk:"vault_id"`
+	Title            tfsdk.String       `tfsdk:"title"`
+	Category         tfsdk.String       `tfsdk:"category"`
+	Notes            tfsdk.String       `tfsdk:"notes"`
+	Tags             tfsdk.List         `tfsdk:"tags"`
+	Fields           tfsdk.List         `tfsdk:"fields"`
+	Sections         tfsdk.List         `tfsdk:"sections"`
+	Version          tfsdk.Int64        `tfsdk:"version"`
+	DeleteMode       tfsdk.String       `tfsdk:"delete_mode"`
+	GenerateSSHKey   tfsdk.String       `tfsdk:"generate_ssh_key"`
+	GeneratePassword tfsdk.Object       `tfsdk:"generate_password"`
+	Websites         []itemWebsiteModel `tfsdk:"websites"`
 }
 
 func (r *itemResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_item"
+}
+
+func (r *itemResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data itemResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	gen, active := generatePasswordFromValue(data.GeneratePassword)
+	if !active {
+		return
+	}
+	if data.Fields.IsUnknown() {
+		return
+	}
+	var fields []itemFieldModel
+	if !data.Fields.IsNull() {
+		if diags := data.Fields.ElementsAs(ctx, &fields, false); diags.HasError() {
+			return
+		}
+	}
+	if _, err := validateItemGeneratePasswordTarget(fields, generatePasswordSelector(gen), true); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("generate_password"),
+			"Invalid generated password target",
+			err.Error(),
+		)
+	}
 }
 
 func (r *itemResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -229,6 +259,7 @@ func (r *itemResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Validators:          []validator.String{stringvalidator.OneOf("ed25519", "rsa2048", "rsa3072", "rsa4096")},
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
+			"generate_password": generatePasswordResourceSchema(true),
 			"delete_mode": schema.StringAttribute{
 				Optional:            true,
 				MarkdownDescription: "Destroy behavior: `delete` (default) permanently deletes the item, `archive` archives it instead.",
@@ -267,6 +298,23 @@ func (r *itemResource) Create(ctx context.Context, req resource.CreateRequest, r
 			return
 		}
 	}
+	planGen, planActive := generatePasswordFromValue(data.GeneratePassword)
+	hideGeneratedPassword := ""
+	if planActive {
+		selector := generatePasswordSelector(planGen)
+		idx, err := validateItemGeneratePasswordTarget(planFields, selector, false)
+		if err != nil {
+			resp.Diagnostics.AddError("Invalid generated password target", err.Error())
+			return
+		}
+		pw, err := generatePasswordValue(ctx, planGen)
+		if err != nil {
+			resp.Diagnostics.AddError("Error generating password", err.Error())
+			return
+		}
+		planFields[idx].Value = tfsdk.StringValue(pw)
+		hideGeneratedPassword = selector
+	}
 	params.Fields = sdkFieldsFromModel(ctx, planFields)
 	var planSections []itemSectionModel
 	if !data.Sections.IsUnknown() && !data.Sections.IsNull() {
@@ -301,7 +349,20 @@ func (r *itemResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
-	resp.Diagnostics.Append(setItemResourceState(ctx, &data, item)...)
+	resp.Diagnostics.Append(setItemResourceState(ctx, &data, item, hideGeneratedPassword)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if planActive {
+		markerField := hideGeneratedPassword
+		if idx, err := findSDKFieldTarget(item.Fields, hideGeneratedPassword); err == nil {
+			markerField = item.Fields[idx].ID
+		}
+		resp.Diagnostics.Append(writeGeneratedPasswordMarker(ctx, resp.Private, markerField)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
@@ -325,18 +386,54 @@ func (r *itemResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
+	marker, markerFound := readGeneratedPasswordMarker(ctx, req.Private)
+	hideGeneratedPassword := ""
+	if gen, active := generatePasswordFromValue(data.GeneratePassword); active {
+		hideGeneratedPassword = generatePasswordSelector(gen)
+		if idx, err := findSDKFieldTarget(item.Fields, hideGeneratedPassword); err == nil {
+			hideGeneratedPassword = item.Fields[idx].ID
+		} else if markerFound {
+			hideGeneratedPassword = marker.Field
+		}
+	} else if markerFound {
+		hideGeneratedPassword = marker.Field
+	}
+
 	deleteMode := data.DeleteMode
-	resp.Diagnostics.Append(setItemResourceState(ctx, &data, item)...)
+	resp.Diagnostics.Append(setItemResourceState(ctx, &data, item, hideGeneratedPassword)...)
 	data.DeleteMode = deleteMode
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
 func (r *itemResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, state itemResourceModel
+	var plan, state, config itemResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	configFields := []itemFieldModel(nil)
+	configFieldsKnown := false
+	if !config.Fields.IsUnknown() {
+		if config.Fields.IsNull() {
+			configFieldsKnown = true
+		} else if diags := config.Fields.ElementsAs(ctx, &configFields, false); !diags.HasError() {
+			configFieldsKnown = true
+		}
+	}
+
+	planGen, planActive := generatePasswordFromValue(plan.GeneratePassword)
+	stateGen, stateActive := generatePasswordFromValue(state.GeneratePassword)
+	marker, markerFound := readGeneratedPasswordMarker(ctx, req.Private)
+	selector := ""
+	switch {
+	case planActive:
+		selector = generatePasswordSelector(planGen)
+	case stateActive:
+		selector = generatePasswordSelector(stateGen)
+	case markerFound:
+		selector = marker.Field
 	}
 
 	item := onepassword.Item{
@@ -362,6 +459,45 @@ func (r *itemResource) Update(ctx context.Context, req resource.UpdateRequest, r
 			return
 		}
 	}
+
+	regenerate := planActive && generatePasswordChanged(plan.GeneratePassword, state.GeneratePassword)
+	if planActive {
+		fieldsToValidate := updateFields
+		rejectUnknown := false
+		if configFieldsKnown {
+			fieldsToValidate = configFields
+			rejectUnknown = true
+		}
+		if _, err := validateItemGeneratePasswordTarget(fieldsToValidate, selector, rejectUnknown); err != nil {
+			resp.Diagnostics.AddError("Invalid generated password target", err.Error())
+			return
+		}
+		if regenerate {
+			idx, err := findItemFieldTarget(updateFields, selector)
+			if err != nil {
+				resp.Diagnostics.AddError("Invalid generated password target", err.Error())
+				return
+			}
+			pw, err := generatePasswordValue(ctx, planGen)
+			if err != nil {
+				resp.Diagnostics.AddError("Error generating password", err.Error())
+				return
+			}
+			updateFields[idx].Value = tfsdk.StringValue(pw)
+		}
+	}
+	explicitPassword := false
+	if !planActive && selector != "" {
+		watchFields := updateFields
+		if configFieldsKnown {
+			watchFields = configFields
+		}
+		if idx, err := findItemFieldTarget(watchFields, selector); err == nil {
+			v := watchFields[idx].Value
+			explicitPassword = !v.IsNull() && (v.IsUnknown() || v.ValueString() != "")
+		}
+	}
+
 	item.Fields = sdkFieldsFromModel(ctx, updateFields)
 	var updateSections []itemSectionModel
 	if !plan.Sections.IsUnknown() && !plan.Sections.IsNull() {
@@ -377,6 +513,17 @@ func (r *itemResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		resp.Diagnostics.AddError("Error reading Item before update", err.Error())
 		return
 	}
+
+	mergedFields, err := mergeGeneratedPasswordIntoFields(
+		ctx, item.Fields, current.Fields, selector, planGen,
+		planActive, regenerate, explicitPassword, stateActive, markerFound,
+	)
+	if err != nil {
+		resp.Diagnostics.AddError("Error generating password", err.Error())
+		return
+	}
+	item.Fields = mergedFields
+
 	idsByTitle := map[string]string{}
 	for _, cf := range current.Fields {
 		if cf.ID != "" {
@@ -406,7 +553,34 @@ func (r *itemResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	resp.Diagnostics.Append(setItemResourceState(ctx, &plan, updated)...)
+	hideGeneratedPassword := ""
+	if planActive || (!explicitPassword && (stateActive || markerFound)) {
+		hideGeneratedPassword = selector
+	}
+	resp.Diagnostics.Append(setItemResourceState(ctx, &plan, updated, hideGeneratedPassword)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	switch {
+	case planActive:
+		markerField := selector
+		if idx, err := findSDKFieldTarget(updated.Fields, selector); err == nil {
+			markerField = updated.Fields[idx].ID
+		}
+		resp.Diagnostics.Append(writeGeneratedPasswordMarker(ctx, resp.Private, markerField)...)
+	case explicitPassword:
+		resp.Diagnostics.Append(clearGeneratedPasswordMarker(ctx, resp.Private)...)
+	case stateActive || markerFound:
+		markerField := selector
+		if idx, err := findSDKFieldTarget(updated.Fields, selector); err == nil {
+			markerField = updated.Fields[idx].ID
+		}
+		resp.Diagnostics.Append(writeGeneratedPasswordMarker(ctx, resp.Private, markerField)...)
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -507,7 +681,7 @@ func sdkSectionsFromModel(models []itemSectionModel) []onepassword.ItemSection {
 	return sections
 }
 
-func setItemResourceState(ctx context.Context, data *itemResourceModel, item onepassword.Item) diag.Diagnostics {
+func setItemResourceState(ctx context.Context, data *itemResourceModel, item onepassword.Item, hideField string) diag.Diagnostics {
 	var result diag.Diagnostics
 	data.ID = tfsdk.StringValue(item.ID)
 	data.Title = tfsdk.StringValue(item.Title)
@@ -527,7 +701,15 @@ func setItemResourceState(ctx context.Context, data *itemResourceModel, item one
 		data.Tags = tagsList
 	}
 
-	fieldList, diags := itemFieldListFromSDK(item.Fields)
+	hiddenIdx := -1
+	hiddenValue := tfsdk.StringNull()
+	if hideField != "" {
+		if idx, err := findSDKFieldTarget(item.Fields, hideField); err == nil {
+			hiddenIdx = idx
+		}
+		hiddenValue = hiddenItemFieldValue(ctx, data.Fields, hideField)
+	}
+	fieldList, diags := itemFieldListFromSDKWithHidden(item.Fields, hiddenIdx, hiddenValue)
 	result = append(result, diags...)
 	data.Fields = fieldList
 
@@ -539,14 +721,40 @@ func setItemResourceState(ctx context.Context, data *itemResourceModel, item one
 	return result
 }
 
+// hiddenItemFieldValue returns the known state value for a hidden field, or
+// null. Keeping a pre-existing known value avoids changing a planned value when
+// generate_password is added to an existing op_item; generated values are never
+// present here because they are never stored in state.
+func hiddenItemFieldValue(ctx context.Context, fieldList tfsdk.List, selector string) tfsdk.String {
+	if fieldList.IsNull() || fieldList.IsUnknown() {
+		return tfsdk.StringNull()
+	}
+	var fields []itemFieldModel
+	if diags := fieldList.ElementsAs(ctx, &fields, false); diags.HasError() {
+		return tfsdk.StringNull()
+	}
+	idx, err := findItemFieldTarget(fields, selector)
+	if err != nil || fields[idx].Value.IsNull() || fields[idx].Value.IsUnknown() {
+		return tfsdk.StringNull()
+	}
+	return fields[idx].Value
+}
+
 // itemFieldListFromSDK converts server fields into a `fields`-list value,
 // including Address/SSHKey Details handling. Returns a null list for empty
 // input.
 func itemFieldListFromSDK(fields []onepassword.ItemField) (tfsdk.List, diag.Diagnostics) {
+	return itemFieldListFromSDKWithHidden(fields, -1, tfsdk.StringNull())
+}
+
+// itemFieldListFromSDKWithHidden is itemFieldListFromSDK with the value of
+// one field (by index) replaced with hiddenValue, to keep a generated password
+// out of Terraform state.
+func itemFieldListFromSDKWithHidden(fields []onepassword.ItemField, hiddenIndex int, hiddenValue tfsdk.String) (tfsdk.List, diag.Diagnostics) {
 	var result diag.Diagnostics
 	fieldObjType := tfsdk.ObjectType{AttrTypes: itemFieldObjectAttrs()}
 	var fieldObjs []attr.Value
-	for _, f := range fields {
+	for i, f := range fields {
 		sectionID := tfsdk.StringNull()
 		if f.SectionID != nil && *f.SectionID != "" {
 			sectionID = tfsdk.StringValue(*f.SectionID)
@@ -570,12 +778,16 @@ func itemFieldListFromSDK(fields []onepassword.ItemField) (tfsdk.List, diag.Diag
 				}
 			}
 		}
+		value := tfsdk.StringValue(f.Value)
+		if i == hiddenIndex {
+			value = hiddenValue
+		}
 		obj, diags := tfsdk.ObjectValue(fieldObjType.AttrTypes, map[string]attr.Value{
 			"id":         tfsdk.StringValue(f.ID),
 			"title":      tfsdk.StringValue(f.Title),
 			"section_id": sectionID,
 			"type":       tfsdk.StringValue(string(f.FieldType)),
-			"value":      tfsdk.StringValue(f.Value),
+			"value":      value,
 			"address":    address,
 			"ssh_key":    sshKey,
 		})

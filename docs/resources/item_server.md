@@ -27,10 +27,11 @@ Manages a 1Password Server item.
 - `admin_console_username` (String) admin console username.
 - `custom_fields` (Attributes List) Custom fields beyond this category's typed fields. (see [below for nested schema](#nestedatt--custom_fields))
 - `delete_mode` (String) Destroy behavior: `delete` (default) permanently deletes the item, `archive` archives it instead.
+- `generate_password` (Attributes) Generate a password with this recipe and write it into the target field. The generated value is never stored in Terraform state or read back from 1Password. Changing this block, including `rotation`, regenerates the password in place. (see [below for nested schema](#nestedatt--generate_password))
 - `hosting_provider_name` (String) name.
 - `hosting_provider_website` (String) website.
 - `notes` (String) Item notes (stored as the item's `notesPlain` field).
-- `password` (String, Sensitive) password.
+- `password` (String, Sensitive) password. When `generate_password` targets this field, the generated value is never stored in Terraform state or read back from 1Password.
 - `sections` (Attributes List) Item sections. (see [below for nested schema](#nestedatt--sections))
 - `support_phone` (String) support phone.
 - `support_url` (String) support URL.
@@ -86,6 +87,23 @@ Read-Only:
 - `key_type` (String) Key type, e.g. `Ed25519` or `RSA, 4096-bit`.
 - `public_key` (String) Public key.
 
+
+
+<a id="nestedatt--generate_password"></a>
+### Nested Schema for `generate_password`
+
+Required:
+
+- `mode` (String) Recipe: `random`, `pin`, or `memorable`.
+
+Optional:
+
+- `capitalize` (Boolean) Memorable recipe: capitalize words (default true).
+- `include_digits` (Boolean) Random recipe: include digits (default true).
+- `include_symbols` (Boolean) Random recipe: include symbols (default true).
+- `length` (Number) Length for `random` (default 32) and `pin` (default 6) recipes, between 1 and 64.
+- `rotation` (Number) Increment to generate a new password without changing the recipe. Any change to this block regenerates the password in place.
+- `word_count` (Number) Memorable recipe: word count (default 4).
 
 
 <a id="nestedatt--sections"></a>

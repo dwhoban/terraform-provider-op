@@ -1,3 +1,9 @@
+## 0.2.1 (January 2, 2027)
+
+SECURITY:
+
+- docs tooling: bump `golang.org/x/text` to v0.39.0 in `tools/go.mod` (with its transitive `golang.org/x/mod` v0.37.0 and `golang.org/x/tools` v0.47.0 requirements)
+
 ## 0.2.0 (January 1, 2027)
 
 FEATURES:
